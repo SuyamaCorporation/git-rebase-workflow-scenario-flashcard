@@ -1,0 +1,424 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Git リベース ワークフロー シナリオ フラッシュカード</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  .card-container { perspective: 1200px; }
+  .card-inner { transition: transform 0.55s cubic-bezier(.4,0,.2,1); transform-style: preserve-3d; position: relative; }
+  .card-inner.flipped { transform: rotateY(180deg); }
+  .card-front, .card-back {
+    backface-visibility: hidden;
+    -webkit-backface-visibility: hidden;
+    position: absolute; inset: 0;
+    overflow-y: auto;
+  }
+  .card-back { transform: rotateY(180deg); }
+  pre { font-family: 'Courier New', monospace; font-size: 0.75rem; line-height: 1.6; }
+  .tab-active { border-bottom: 2px solid #f59e0b; color: #f59e0b; }
+  .danger-badge { background: #7f1d1d; color: #fca5a5; }
+</style>
+</head>
+<body class="bg-gray-900 text-gray-100 min-h-screen p-4">
+<div class="max-w-3xl mx-auto">
+  <h1 class="text-2xl font-bold mb-1 text-yellow-400">🌿 Git リベース シナリオ フラッシュカード</h1>
+  <p class="text-gray-400 text-sm mb-4">Before→コマンド→Afterのシナリオで git rebase 操作を習得。</p>
+
+  <!-- Category filters -->
+  <div class="flex flex-wrap gap-2 mb-4" id="filterArea"></div>
+
+  <!-- Progress -->
+  <div class="flex items-center gap-4 mb-4 text-sm">
+    <div class="text-gray-400">習得: <span id="progressText" class="text-green-400 font-bold"></span></div>
+    <div class="flex-1 bg-gray-700 rounded-full h-2">
+      <div id="progressBar" class="bg-green-500 h-2 rounded-full transition-all" style="width:0%"></div>
+    </div>
+    <label class="flex items-center gap-1 text-xs text-gray-400 cursor-pointer">
+      <input type="checkbox" id="unknownOnly" onchange="toggleUnknownOnly()" class="accent-yellow-400"> 未習得のみ
+    </label>
+    <button onclick="resetProgress()" class="text-xs text-gray-500 hover:text-red-400">リセット</button>
+  </div>
+
+  <!-- Card nav -->
+  <div class="flex items-center justify-between mb-3">
+    <button onclick="prevCard()" class="bg-gray-700 hover:bg-gray-600 px-4 py-2 rounded text-sm" aria-label="前のカード">← 前</button>
+    <div class="text-sm text-gray-400"><span id="cardIndex">1</span> / <span id="cardTotal">1</span></div>
+    <button onclick="nextCard()" class="bg-gray-700 hover:bg-gray-600 px-4 py-2 rounded text-sm" aria-label="次のカード">次 →</button>
+  </div>
+
+  <!-- Card -->
+  <div class="card-container mb-4" style="height:460px;">
+    <div class="card-inner" id="cardInner" style="height:460px;">
+      <div class="card-front">
+        <div id="cardFront" class="bg-gray-800 rounded-xl p-5 h-full cursor-pointer select-none" onclick="flipCard()" role="button" tabindex="0" aria-label="カードを裏返す" onkeydown="if(event.key==='Enter')flipCard()"></div>
+      </div>
+      <div class="card-back">
+        <div id="cardBack" class="bg-gray-800 rounded-xl p-5 h-full overflow-y-auto cursor-pointer select-none" onclick="flipCard()" role="button" tabindex="0" aria-label="カードを表に戻す" onkeydown="if(event.key==='Enter')flipCard()"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Action -->
+  <div class="flex gap-3 justify-center">
+    <button onclick="markCard('known')" class="bg-green-700 hover:bg-green-600 px-5 py-2 rounded-lg text-sm font-semibold">✅ 習得済み</button>
+    <button onclick="markCard('unknown')" class="bg-orange-700 hover:bg-orange-600 px-5 py-2 rounded-lg text-sm font-semibold">❓ 未習得</button>
+  </div>
+</div>
+
+<script>
+const CARDS = [
+  {
+    id: 's01', cat: 'basic',
+    title: 'mainブランチにリベース',
+    scenario: 'feature ブランチが main から分岐後、main に新コミットが追加された。feature を最新 main に追従させたい。',
+    before: `main:    A─B─C
+                 \\
+feature:          D─E`,
+    command: `git switch feature\ngit rebase main`,
+    after: `main:    A─B─C\n               \\\nfeature:        D'─E'`,
+    notes: ['D, E は D\', E\' として再作成される', 'コミットハッシュが変わる点に注意'],
+    danger: false,
+  },
+  {
+    id: 's02', cat: 'squash',
+    title: '直近3コミットをsquash',
+    scenario: 'feature ブランチの直近3コミットを1つにまとめてクリーンな履歴にしたい。',
+    before: `feature: A─B─C─D─E─F\n                     ↑ここから3つ`,
+    command: `git rebase -i HEAD~3\n# pick D → squash E → squash F`,
+    after: `feature: A─B─C─DEF'`,
+    notes: ['エディタで squash(s) を指定', 'コミットメッセージを統合できる'],
+    danger: false,
+  },
+  {
+    id: 's03', cat: 'squash',
+    title: 'fixup で前コミットに吸収',
+    scenario: 'typo修正コミットを直前のコミットに無音で吸収したい（メッセージ不要）。',
+    before: `feature: A─B─C─(typo fix)`,
+    command: `git rebase -i HEAD~2\n# pick C\n# fixup (typo fix)`,
+    after: `feature: A─B─C'`,
+    notes: ['fixup はメッセージを破棄する（squash との違い）', 'git commit --fixup=HEAD と組み合わせると便利'],
+    danger: false,
+  },
+  {
+    id: 's04', cat: 'onto',
+    title: 'rebase --onto で付け替え',
+    scenario: 'feature が oldBase から分岐しているが、newBase に付け替えたい。',
+    before: `main:      A─B\n             \\\noldBase:     C─D\n               \\\nfeature:       E─F`,
+    command: `git rebase --onto main oldBase feature`,
+    after: `main:      A─B\n             \\\nfeature':    E'─F'`,
+    notes: ['oldBase 以降のコミットだけを main に移植', '--onto は「どこに」「どこから」「何を」の3引数'],
+    danger: true,
+  },
+  {
+    id: 's05', cat: 'onto',
+    title: 'ブランチの一部コミットだけ移植',
+    scenario: 'feature の途中から分岐した sub-feature を main に直接付け替えたい。',
+    before: `main:        A─B\nfeature:     C─D─E\n                 \\\nsub-feature:     F─G`,
+    command: `git rebase --onto main feature sub-feature`,
+    after: `main:        A─B\n               \\\nsub-feature':  F'─G'`,
+    notes: ['feature の D─E は sub-feature には含まれない', '--onto の典型的ユースケース'],
+    danger: false,
+  },
+  {
+    id: 's06', cat: 'conflict-resolution',
+    title: 'コンフリクト解消しながらリベース',
+    scenario: 'リベース中にコンフリクトが発生した。解消して継続する。',
+    before: `# rebase 中に CONFLICT が発生\n# (both modified: src/app.js)`,
+    command: `# 1. コンフリクトを手動で解消\n# 2. ステージング\ngit add src/app.js\n# 3. 継続\ngit rebase --continue`,
+    after: `# コンフリクト解消済みのコミットで\n# リベース継続`,
+    notes: ['git rebase --abort で中断可能', 'git rebase --skip でそのコミットをスキップ', '解消後は git commit ではなく --continue'],
+    danger: false,
+  },
+  {
+    id: 's07', cat: 'conflict-resolution',
+    title: 'リベース中断・中止',
+    scenario: 'リベースが複雑すぎて中止し、元の状態に戻したい。',
+    before: `# rebase 中の ORIG_HEAD 状態`,
+    command: `git rebase --abort`,
+    after: `# ORIG_HEAD の状態に完全復元`,
+    notes: ['安全: 元ブランチ状態に戻る', 'ORIG_HEAD は rebase 開始前を指す', 'リベース完了後は --abort 不可（reflog で復元）'],
+    danger: false,
+  },
+  {
+    id: 's08', cat: 'advanced',
+    title: 'インタラクティブリベースで順序変更',
+    scenario: 'コミット D, E, F の順序を D, F, E に並べ替えたい。',
+    before: `feature: A─B─D─E─F`,
+    command: `git rebase -i HEAD~3\n# pick D\n# pick F  ← E と F を入れ替え\n# pick E`,
+    after: `feature: A─B─D─F'─E'`,
+    notes: ['エディタで行を並べ替えるだけ', 'コンフリクトの可能性あり'],
+    danger: false,
+  },
+  {
+    id: 's09', cat: 'advanced',
+    title: 'コミットの分割（edit）',
+    scenario: '大きすぎるコミット C を 2つに分割したい。',
+    before: `feature: A─B─C(large)─D`,
+    command: `git rebase -i HEAD~3\n# edit C\n# (停止後)\ngit reset HEAD~\ngit add -p  # 1つ目\ngit commit -m "C1"\ngit add -p  # 2つ目\ngit commit -m "C2"\ngit rebase --continue`,
+    after: `feature: A─B─C1─C2─D'`,
+    notes: ['edit で停止後、reset HEAD~ でステージングを解除', '分割後 rebase --continue で継続'],
+    danger: false,
+  },
+  {
+    id: 's10', cat: 'advanced',
+    title: 'コミットメッセージの修正（reword）',
+    scenario: 'コミット E のメッセージだけを修正したい。',
+    before: `feature: A─B─C─D─E(bad msg)`,
+    command: `git rebase -i HEAD~2\n# reword E\n# (エディタでメッセージ編集)`,
+    after: `feature: A─B─C─D─E'(good msg)`,
+    notes: ['reword(r): ステージングはそのまま、メッセージだけ変更', 'ハッシュは変わる'],
+    danger: false,
+  },
+  {
+    id: 's11', cat: 'squash',
+    title: 'drop でコミット削除',
+    scenario: 'feature ブランチの特定コミット E を履歴から完全に削除したい。',
+    before: `feature: A─B─C─D─E─F`,
+    command: `git rebase -i HEAD~3\n# pick D\n# drop E  ← 削除\n# pick F`,
+    after: `feature: A─B─C─D─F'`,
+    notes: ['drop(d): そのコミットを完全削除', 'E の変更が D/F に依存していた場合コンフリクト可能性'],
+    danger: true,
+  },
+  {
+    id: 's12', cat: 'basic',
+    title: 'リベース後のforce push',
+    scenario: 'リモートの feature ブランチにリベース後の履歴を反映したい。',
+    before: `remote/feature: A─D─E\nlocal/feature:  A─D'─E'（リベース後）`,
+    command: `git push --force-with-lease origin feature`,
+    after: `remote/feature: A─D'─E'`,
+    notes: ['--force ではなく --force-with-lease 推奨', 'force-with-lease: 他者の push を上書きしない安全版', '共有ブランチへの force push は事前周知必須'],
+    danger: true,
+  },
+  {
+    id: 's13', cat: 'basic',
+    title: 'merge commit なしでマージ相当（fast-forward）',
+    scenario: 'feature を main にマージ時、マージコミットを作らず直線履歴にしたい。',
+    before: `main:    A─B─C\n               \\\nfeature:        D─E`,
+    command: `git switch feature\ngit rebase main\ngit switch main\ngit merge --ff-only feature`,
+    after: `main:    A─B─C─D'─E'`,
+    notes: ['リベース後に ff-only でマージ → 直線履歴', 'PR マージ前にリベースする一般的パターン'],
+    danger: false,
+  },
+  {
+    id: 's14', cat: 'onto',
+    title: 'ルートからリベース（--root）',
+    scenario: '最初のコミットを含む全履歴を書き換えたい。',
+    before: `feature: A─B─C─D`,
+    command: `git rebase -i --root`,
+    after: `feature: A'─B'─C'─D'`,
+    notes: ['--root で最初のコミットも含める', '初期コミットのメッセージ変更などに使用', 'プッシュ済みの場合は force push 必要'],
+    danger: true,
+  },
+  {
+    id: 's15', cat: 'advanced',
+    title: 'exec オプションでリベース中にコマンド実行',
+    scenario: 'リベース中の各コミットでテストを自動実行し、失敗時に停止させたい。',
+    before: `feature: A─B─C─D`,
+    command: `git rebase -i main --exec "npm test"`,
+    after: `# 各コミット適用後に npm test を実行\n# テスト失敗時に rebase が停止`,
+    notes: ['exec(x): 各コミット後に任意コマンドを実行', 'CI的チェックをローカルで実現', 'git rebase --continue で再開'],
+    danger: false,
+  },
+  {
+    id: 's16', cat: 'conflict-resolution',
+    title: 'ours/theirs でコンフリクト一括解消',
+    scenario: 'コンフリクト時に常に自分側(ours)の変更を採用したい。',
+    before: `# rebase 中のコンフリクト`,
+    command: `git checkout --ours src/config.js\ngit add src/config.js\ngit rebase --continue`,
+    after: `# ours の内容で上書きしてコンフリクト解消`,
+    notes: ['rebase 中の "ours" は upstream (rebaseしている側)', 'merge の "ours/theirs" と逆転するので注意', '--theirs は feature ブランチ側の変更'],
+    danger: false,
+  },
+  {
+    id: 's17', cat: 'basic',
+    title: 'autosquash で fixup を自動整理',
+    scenario: 'git commit --fixup で作ったコミットを自動的に前のコミットに統合したい。',
+    before: `feature: A─B─C─fixup!C`,
+    command: `git rebase -i --autosquash main`,
+    after: `feature: A─B─C'\n# fixup!C が C の直後に自動配置・統合`,
+    notes: ['--autosquash: fixup!/squash! プレフィックスを自動処理', 'git config --global rebase.autoSquash true で常時有効化'],
+    danger: false,
+  },
+  {
+    id: 's18', cat: 'advanced',
+    title: 'reflog でリベース前に戻す',
+    scenario: 'リベースしたが問題が発生した。リベース前の状態に戻したい。',
+    before: `# リベース後の状態で困っている`,
+    command: `git reflog\n# HEAD@{n} でリベース前を確認\ngit reset --hard HEAD@{n}`,
+    after: `# リベース前のコミット状態に復元`,
+    notes: ['reflog はGCされるまで（通常90日）参照可能', '--hard は作業ツリーも変更される', 'stash や別ブランチでバックアップ推奨'],
+    danger: true,
+  },
+  {
+    id: 's19', cat: 'onto',
+    title: '特定範囲のコミットを別ブランチに移植',
+    scenario: 'feature ブランチの commit C から F までを hotfix ブランチに移植したい。',
+    before: `feature: A─B─C─D─E─F─G`,
+    command: `# C..F を hotfix に移植\ngit rebase --onto hotfix B F`,
+    after: `hotfix:  ...─C'─D'─E'─F'`,
+    notes: ['B は「ここから」の基点（B 自体は含まれない）', 'F は「ここまで」（F 自体は含まれる）'],
+    danger: false,
+  },
+  {
+    id: 's20', cat: 'squash',
+    title: '全コミットを1つに圧縮してcleanなPR',
+    scenario: 'feature ブランチの全作業コミットを1つにまとめてクリーンな PR にしたい。',
+    before: `feature: A─B─C─D─E─F─G (Bから分岐)`,
+    command: `git rebase -i main\n# 最初の pick 以外を全て squash`,
+    after: `feature: main─C'\n# BCからGまでが1コミットに`,
+    notes: ['merge --squash でも同じ結果が得られる', 'git merge --squash feature && git commit が簡単'],
+    danger: false,
+  },
+  {
+    id: 's21', cat: 'advanced',
+    title: 'update-refs で依存ブランチを自動更新',
+    scenario: 'feature-a→feature-b の依存ブランチ群をリベース時に一括更新したい。',
+    before: `main: A─B\nfeature-a: C─D\nfeature-b: E─F (feature-aから分岐)`,
+    command: `git rebase --update-refs main`,
+    after: `main: A─B\nfeature-a: C'─D'\nfeature-b: E'─F' (自動更新済み)`,
+    notes: ['Git 2.38+ で利用可能', 'スタック型PRの開発フローで強力', 'git config rebase.updateRefs true で常時有効'],
+    danger: false,
+  },
+];
+
+const CATEGORIES = ['すべて', 'basic', 'squash', 'onto', 'conflict-resolution', 'advanced'];
+const CAT_LABELS = { basic: 'Basic', squash: 'Squash', onto: 'Onto', 'conflict-resolution': 'コンフリクト解消', advanced: 'Advanced' };
+
+let activeCategory = 'すべて';
+let currentIdx = 0;
+let unknownOnly = false;
+
+function getStorageKey(id) { return 'git_flash_' + id; }
+function getStatus(id) { return localStorage.getItem(getStorageKey(id)) || 'none'; }
+function setStatus(id, status) { localStorage.setItem(getStorageKey(id), status); }
+
+function getFilteredCards() {
+  let cards = CARDS.filter(c => activeCategory === 'すべて' || c.cat === activeCategory);
+  if (unknownOnly) cards = cards.filter(c => getStatus(c.id) !== 'known');
+  return cards;
+}
+
+// Render filters
+const filterArea = document.getElementById('filterArea');
+CATEGORIES.forEach(cat => {
+  const btn = document.createElement('button');
+  btn.className = 'text-xs px-3 py-1 rounded-full border border-gray-600 ' +
+    (cat === 'すべて' ? 'bg-yellow-700 text-white border-yellow-500' : 'bg-gray-700 text-gray-300 hover:bg-gray-600');
+  btn.textContent = cat === 'すべて' ? 'すべて' : (CAT_LABELS[cat] || cat);
+  btn.setAttribute('aria-label', `${cat}カテゴリでフィルター`);
+  btn.onclick = () => { activeCategory = cat; currentIdx = 0; renderFilters(); renderCard(); };
+  filterArea.appendChild(btn);
+});
+
+function renderFilters() {
+  Array.from(filterArea.children).forEach((btn, i) => {
+    const cat = CATEGORIES[i];
+    btn.className = 'text-xs px-3 py-1 rounded-full border ' +
+      (cat === activeCategory ? 'bg-yellow-700 text-white border-yellow-500' : 'bg-gray-700 text-gray-300 border-gray-600 hover:bg-gray-600');
+  });
+}
+
+function escHtml(s) {
+  const d = document.createElement('div'); d.textContent = s; return d.innerHTML;
+}
+
+function renderCard() {
+  const cards = getFilteredCards();
+  const card = cards[currentIdx];
+  const front = document.getElementById('cardFront');
+  const back = document.getElementById('cardBack');
+  document.getElementById('cardIndex').textContent = currentIdx + 1;
+  document.getElementById('cardTotal').textContent = cards.length;
+  document.getElementById('cardInner').classList.remove('flipped');
+
+  if (!card) {
+    front.innerHTML = '<div class="flex items-center justify-center h-full text-gray-500">カードがありません</div>';
+    back.innerHTML = '';
+    updateProgress(); return;
+  }
+
+  const status = getStatus(card.id);
+  const catLabel = CAT_LABELS[card.cat] || card.cat;
+  const catBg = { basic: 'bg-green-800 text-green-300', squash: 'bg-blue-800 text-blue-300', onto: 'bg-purple-800 text-purple-300', 'conflict-resolution': 'bg-red-800 text-red-300', advanced: 'bg-yellow-800 text-yellow-300' };
+  const statusBadge = status === 'known' ? '<span class="text-xs bg-green-800 text-green-300 px-2 py-0.5 rounded">✅ 習得済み</span>' : '';
+  const dangerBadge = card.danger ? '<span class="text-xs danger-badge px-2 py-0.5 rounded ml-1">⚠️ force push</span>' : '';
+
+  front.innerHTML = `
+    <div class="flex justify-between items-start mb-3 flex-wrap gap-2">
+      <span class="text-xs px-2 py-0.5 rounded ${catBg[card.cat] || 'bg-gray-700 text-gray-300'}">${escHtml(catLabel)}</span>
+      <div>${statusBadge}${dangerBadge}</div>
+    </div>
+    <div class="font-bold text-lg text-yellow-300 mb-3">${escHtml(card.title)}</div>
+    <div class="text-gray-300 text-sm mb-4">${escHtml(card.scenario)}</div>
+    <div class="mb-1 text-xs text-gray-500">Before (Git ツリー):</div>
+    <pre class="bg-gray-900 rounded p-3 text-green-300 text-xs">${escHtml(card.before)}</pre>
+    <div class="text-center text-gray-500 text-xs mt-4">クリックしてコマンドと After を見る →</div>`;
+
+  back.innerHTML = `
+    <div class="font-bold text-sm text-yellow-300 mb-3">${escHtml(card.title)} — 解答</div>
+    <div class="mb-2">
+      <div class="text-xs text-gray-500 mb-1">コマンド:</div>
+      <pre class="bg-gray-900 rounded p-3 text-yellow-300">${escHtml(card.command)}</pre>
+    </div>
+    <div class="mb-3">
+      <div class="text-xs text-gray-500 mb-1">After (Git ツリー):</div>
+      <pre class="bg-gray-900 rounded p-3 text-blue-300">${escHtml(card.after)}</pre>
+    </div>
+    <div class="bg-gray-700 rounded p-3">
+      <div class="text-xs text-gray-400 mb-1 font-semibold">ポイント:</div>
+      ${card.notes.map(n => `<div class="text-xs text-gray-300 mb-1 flex gap-1"><span class="text-yellow-400 flex-shrink-0">•</span><span>${escHtml(n)}</span></div>`).join('')}
+      ${card.danger ? `<div class="text-xs danger-badge rounded px-2 py-1 mt-2 inline-block">⚠️ force push が必要な場合があります</div>` : ''}
+    </div>`;
+
+  updateProgress();
+}
+
+function flipCard() {
+  document.getElementById('cardInner').classList.toggle('flipped');
+}
+function prevCard() {
+  const cards = getFilteredCards();
+  currentIdx = (currentIdx - 1 + cards.length) % cards.length;
+  renderCard();
+}
+function nextCard() {
+  const cards = getFilteredCards();
+  currentIdx = (currentIdx + 1) % cards.length;
+  renderCard();
+}
+function markCard(status) {
+  const cards = getFilteredCards();
+  if (!cards[currentIdx]) return;
+  setStatus(cards[currentIdx].id, status);
+  renderCard();
+  setTimeout(nextCard, 300);
+}
+function toggleUnknownOnly() {
+  unknownOnly = document.getElementById('unknownOnly').checked;
+  currentIdx = 0;
+  renderCard();
+}
+function updateProgress() {
+  const known = CARDS.filter(c => getStatus(c.id) === 'known').length;
+  const pct = Math.round(known / CARDS.length * 100);
+  document.getElementById('progressText').textContent = `${known}/${CARDS.length} (${pct}%)`;
+  document.getElementById('progressBar').style.width = pct + '%';
+}
+function resetProgress() {
+  if (!confirm('進捗をリセットしますか？')) return;
+  CARDS.forEach(c => localStorage.removeItem(getStorageKey(c.id)));
+  renderCard();
+}
+
+document.addEventListener('keydown', e => {
+  if (e.key === 'ArrowLeft') prevCard();
+  if (e.key === 'ArrowRight') nextCard();
+  if (e.key === ' ') { e.preventDefault(); flipCard(); }
+});
+
+renderCard();
+</script>
+</body>
+</html>
